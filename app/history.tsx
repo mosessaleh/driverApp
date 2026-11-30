@@ -15,6 +15,8 @@ import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { getDriverHistory } from '../src/services/api';
 import { useRideOfferRedirect } from '../src/hooks/useRideOfferRedirect';
 import { useTranslation } from '../src/hooks/useTranslation';
+import { Ionicons } from '@expo/vector-icons';
+import { colors, shadows } from '../src/theme';
 
 type RideItem = {
   id: number | string;
@@ -134,6 +136,7 @@ export default function HistoryScreen() {
   const isMountedRef = useRef(true);
   const appliedRangeRef = useRef<DateRange>({});
   const shiftWindowRef = useRef<ShiftWindow | null>(null);
+  const defaultAppliedRef = useRef(false);
 
   const language = getCurrentLanguage();
   const locale = language === 'ar' ? 'ar-EG' : language === 'da' ? 'da-DK' : 'en-GB';
@@ -242,6 +245,55 @@ export default function HistoryScreen() {
 
   useRideOfferRedirect(true);
 
+  // العرض الافتراضي: رحلات الوردية الحالية فقط — باقي الرحلات تظهر عند
+  // الفلترة. يُطبق مرة واحدة عند أول فتح (لا يُفرض بعد تغيير الفلاتر).
+  // بداية الوردية تُؤخذ من حساب الدخول (shiftStartTime) — بلا نداء إضافي
+  // لـgetDriverStatus الذي أسهم في انفجار طلبات لحظة العودة بعد انقطاع.
+  const applyCurrentShiftDefault = useCallback(async () => {
+    if (!authState.token) return;
+
+    const shiftStartRaw = (authState.user as any)?.shiftStartTime;
+    const shiftStartMs = shiftStartRaw ? new Date(shiftStartRaw).getTime() : NaN;
+
+    if (Number.isFinite(shiftStartMs) && shiftStartMs > 0) {
+      const startMs = shiftStartMs;
+      const endMs = Date.now();
+      const shiftWindow: ShiftWindow = {
+        startMs,
+        endMs,
+        startIso: new Date(startMs).toISOString(),
+        endIso: new Date(endMs).toISOString(),
+        shiftId: (authState.user as any)?.shiftId
+          ? String((authState.user as any).shiftId)
+          : undefined,
+      };
+
+      shiftWindowRef.current = shiftWindow;
+      setActiveShiftWindow(shiftWindow);
+
+      const range: DateRange = {
+        startDate: formatLocalDate(new Date(startMs)),
+        endDate: formatLocalDate(new Date(endMs)),
+      };
+
+      appliedRangeRef.current = range;
+      setStartDate(formatDateForInput(new Date(startMs)));
+      setEndDate(formatDateForInput(new Date(endMs)));
+      setActiveQuickFilter('custom');
+      await loadHistory(range);
+      return;
+    }
+
+    // بلا وردية مسجلة في الحساب: الافتراضي رحلات اليوم
+    const today = new Date();
+    const todayIso = formatLocalDate(today);
+    appliedRangeRef.current = { startDate: todayIso, endDate: todayIso };
+    setStartDate(formatDateForInput(today));
+    setEndDate(formatDateForInput(today));
+    setActiveQuickFilter('today');
+    await loadHistory({ startDate: todayIso, endDate: todayIso });
+  }, [authState.token, authState.user, loadHistory]);
+
   useFocusEffect(
     useCallback(() => {
       if (!authState.token) return;
@@ -255,6 +307,7 @@ export default function HistoryScreen() {
         const endMs = new Date(analyticsEnd + 'T23:59:59').getTime();
 
         if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+          defaultAppliedRef.current = true;
           shiftWindowRef.current = null;
           setActiveShiftWindow(null);
 
@@ -274,10 +327,18 @@ export default function HistoryScreen() {
         }
       }
 
+      // أول فتح (بلا وسائط): وردية الحالية افتراضياً
+      if (!defaultAppliedRef.current) {
+        defaultAppliedRef.current = true;
+        applyCurrentShiftDefault();
+        return () => {};
+      }
+
       loadHistory(appliedRangeRef.current);
       return () => {};
     }, [
       authState.token,
+      applyCurrentShiftDefault,
       loadHistory,
       params.fromAnalytics,
       params.analyticsStart,
@@ -296,6 +357,7 @@ export default function HistoryScreen() {
       const endMs = new Date(shiftEnd).getTime();
 
       if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+        defaultAppliedRef.current = true;
         const shiftWindow: ShiftWindow = {
           startMs,
           endMs,
@@ -444,6 +506,11 @@ export default function HistoryScreen() {
     async (filterKey: Exclude<QuickFilterKey, 'custom'>) => {
       const { range, startInput, endInput } = buildQuickFilterRange(filterKey);
 
+      // الفلتر السريع يعرض كل الرحلات في الفترة — يلغي نافذة الوردية
+      // (كانت تبقى مفروضة فوق النتيجة فتخالف قصد المستخدم).
+      shiftWindowRef.current = null;
+      setActiveShiftWindow(null);
+
       setActiveQuickFilter(filterKey);
       setStartDate(startInput);
       setEndDate(endInput);
@@ -548,58 +615,60 @@ export default function HistoryScreen() {
 
       return (
         <TouchableOpacity
-          style={styles.rideCard}
+          style={[styles.rideCard, isCanceled ? styles.rideCardCanceled : styles.rideCardCompleted]}
           activeOpacity={0.9}
           onPress={() => router.push(`/ride-details?id=${item.id}`)}
         >
           <View style={styles.rideHeaderRow}>
             <Text style={styles.rideId}>#{item.id}</Text>
             <View style={[styles.statusBadge, statusBadgeStyle]}>
+              <View
+                style={[
+                  styles.statusDot,
+                  isCanceled ? styles.statusDotCanceled : styles.statusDotCompleted,
+                ]}
+              />
               <Text style={[styles.statusBadgeText, statusTextStyle]}>{statusText}</Text>
             </View>
           </View>
 
-          <Text style={styles.rideDateTime}>
-            {formatDate(item.createdAt)} • {formatTime(item.createdAt)}
-          </Text>
-
-          {item.riderName ? <Text style={styles.riderName}>👤 {item.riderName}</Text> : null}
-
-          <View style={styles.addressBlock}>
-            <Text style={styles.addressLabel}>{t('pickup')}</Text>
-            <Text style={styles.addressValue}>{item.pickupAddress || t('not_available')}</Text>
+          <View style={styles.routeSummaryRow}>
+            <Ionicons
+              name="navigate-outline"
+              size={13}
+              color={colors.light.textTertiary}
+              style={styles.routeSummaryIcon}
+            />
+            <Text style={styles.routeSummaryText} numberOfLines={1} ellipsizeMode="tail">
+              {item.pickupAddress || t('not_available')}
+              <Text style={styles.routeSummaryArrow}> → </Text>
+              {item.dropoffAddress || t('not_available')}
+            </Text>
           </View>
 
-          {!!item.stopAddress && (
-            <View style={styles.addressBlock}>
-              <Text style={styles.addressLabel}>{t('stop')}</Text>
-              <Text style={styles.addressValue}>{item.stopAddress}</Text>
-            </View>
-          )}
-
-          <View style={styles.addressBlock}>
-            <Text style={styles.addressLabel}>{t('dropoff')}</Text>
-            <Text style={styles.addressValue}>{item.dropoffAddress || t('not_available')}</Text>
-          </View>
-
-          {isCanceled && (item.cancellationReason || item.canceledBy) && (
-            <View style={styles.cancellationBox}>
-              {item.cancellationReason ? (
-                <Text
-                  style={styles.cancellationText}
-                >{`${t('cancellation_reason')}: ${t(item.cancellationReason)}`}</Text>
-              ) : null}
-              {item.canceledBy ? (
-                <Text
-                  style={styles.cancellationText}
-                >{`${t('canceled_by')}: ${t(`canceled_by_${String(item.canceledBy).toLowerCase()}`)}`}</Text>
+          <View style={styles.metaRowCompact}>
+            <View style={styles.metaLeft}>
+              <Ionicons name="calendar-outline" size={12} color={colors.light.textTertiary} />
+              <Text style={styles.rideDateTimeCompact}>
+                {formatDate(item.createdAt)} • {formatTime(item.createdAt)}
+              </Text>
+              {item.riderName ? (
+                <>
+                  <Ionicons
+                    name="person-outline"
+                    size={12}
+                    color={colors.light.textTertiary}
+                    style={{ marginLeft: 8 }}
+                  />
+                  <Text style={styles.riderNameCompact} numberOfLines={1}>
+                    {item.riderName}
+                  </Text>
+                </>
               ) : null}
             </View>
-          )}
-
-          <View style={styles.amountRow}>
-            <Text style={styles.amountLabel}>{t('price')}</Text>
-            <Text style={styles.amountValue}>{formatAmount(resolveRideAmount(item))} DKK</Text>
+            <View style={styles.amountPill}>
+              <Text style={styles.amountValue}>{formatAmount(resolveRideAmount(item))} DKK</Text>
+            </View>
           </View>
         </TouchableOpacity>
       );
@@ -610,7 +679,12 @@ export default function HistoryScreen() {
   const renderEmptyState = useCallback(() => {
     return (
       <View style={styles.emptyState}>
-        {loading ? <ActivityIndicator size="large" color="#1d4ed8" /> : null}
+        <View style={styles.emptyIconWrap}>
+          <Ionicons name="car-sport-outline" size={34} color={colors.primary[300]} />
+        </View>
+        {loading ? (
+          <ActivityIndicator size="large" color={colors.primary[500]} style={{ marginTop: 16 }} />
+        ) : null}
         <Text style={styles.emptyText}>
           {loading ? t('history_loading') : t('history_no_rides')}
         </Text>
@@ -622,21 +696,28 @@ export default function HistoryScreen() {
     <View style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity style={styles.backButton} onPress={goBack}>
-          <Text style={styles.backButtonText}>❮</Text>
+          <Ionicons name="chevron-back" size={20} color={colors.primary[600]} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>{t('history')}</Text>
         <TouchableOpacity
           style={[styles.filterToggleButton, filterVisible && styles.filterToggleButtonActive]}
           onPress={() => setFilterVisible((prev) => !prev)}
         >
-          <Text
-            style={[
-              styles.filterToggleButtonText,
-              filterVisible && styles.filterToggleButtonTextActive,
-            ]}
-          >
-            {t('filter')}
-          </Text>
+          <View style={styles.filterToggleInner}>
+            <Ionicons
+              name={filterVisible ? 'close-outline' : 'options-outline'}
+              size={16}
+              color={filterVisible ? '#ffffff' : colors.primary[500]}
+            />
+            <Text
+              style={[
+                styles.filterToggleButtonText,
+                filterVisible && styles.filterToggleButtonTextActive,
+              ]}
+            >
+              {filterVisible ? t('close') : t('filter')}
+            </Text>
+          </View>
         </TouchableOpacity>
       </View>
 
@@ -653,16 +734,23 @@ export default function HistoryScreen() {
         ListHeaderComponent={
           <View>
             <View style={styles.summaryContainer}>
-              <View style={styles.summaryCard}>
-                <Text style={styles.summaryLabel}>{t('total_rides')}</Text>
-                <Text style={styles.summaryValue}>{summary.totalRides}</Text>
+              <View style={styles.earningsCard}>
+                <View style={styles.earningsIconWrap}>
+                  <Ionicons name="wallet-outline" size={18} color="#ffffff" />
+                </View>
+                <Text style={styles.earningsLabel}>{t('total_amount')}</Text>
+                <Text style={styles.earningsValue}>
+                  {formatAmount(summary.totalAmount)}
+                  <Text style={styles.earningsCurrency}> DKK</Text>
+                </Text>
               </View>
 
-              <View style={styles.summaryGap} />
-
-              <View style={styles.summaryCard}>
-                <Text style={styles.summaryLabel}>{t('total_amount')}</Text>
-                <Text style={styles.summaryValue}>{formatAmount(summary.totalAmount)} DKK</Text>
+              <View style={styles.ridesCard}>
+                <View style={styles.ridesIconWrap}>
+                  <Ionicons name="car-sport-outline" size={18} color={colors.success[700]} />
+                </View>
+                <Text style={styles.ridesLabel}>{t('total_rides')}</Text>
+                <Text style={styles.ridesValue}>{summary.totalRides}</Text>
               </View>
             </View>
 
@@ -774,7 +862,11 @@ export default function HistoryScreen() {
         }
         ListEmptyComponent={renderEmptyState}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefreshData} tintColor="#1d4ed8" />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefreshData}
+            tintColor={colors.primary[500]}
+          />
         }
       />
     </View>
@@ -784,7 +876,7 @@ export default function HistoryScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#eef3fa',
+    backgroundColor: colors.light.background,
   },
   header: {
     flexDirection: 'row',
@@ -792,47 +884,47 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 14,
     paddingBottom: 12,
-    backgroundColor: '#ffffff',
+    backgroundColor: colors.light.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: colors.light.border,
   },
   backButton: {
     width: 40,
     height: 40,
     borderRadius: 12,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: colors.primary[50],
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  backButtonText: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#1d4ed8',
   },
   headerTitle: {
     flex: 1,
     textAlign: 'center',
     fontSize: 18,
     fontWeight: '800',
-    color: '#0f172a',
+    color: colors.light.text,
     marginHorizontal: 12,
   },
   filterToggleButton: {
     minWidth: 74,
     height: 40,
     borderRadius: 12,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: colors.primary[50],
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 12,
   },
+  filterToggleInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   filterToggleButtonActive: {
-    backgroundColor: '#1d4ed8',
+    backgroundColor: colors.primary[500],
   },
   filterToggleButtonText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#1e293b',
+    color: colors.primary[600],
   },
   filterToggleButtonTextActive: {
     color: '#ffffff',
@@ -850,24 +942,69 @@ const styles = StyleSheet.create({
   },
   summaryContainer: {
     flexDirection: 'row',
+    marginBottom: 14,
+    gap: 12,
+  },
+  earningsCard: {
+    flex: 1.6,
+    backgroundColor: colors.primary[500],
+    borderRadius: 20,
+    padding: 16,
+    ...shadows.md,
+  },
+  earningsIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
     marginBottom: 12,
   },
-  summaryCard: {
-    flex: 1,
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    paddingVertical: 14,
-    paddingHorizontal: 12,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2,
+  earningsLabel: {
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.85)',
+    fontWeight: '700',
+    marginBottom: 4,
   },
-  summaryGap: {
-    width: 10,
+  earningsValue: {
+    fontSize: 26,
+    color: '#ffffff',
+    fontWeight: '800',
+  },
+  earningsCurrency: {
+    fontSize: 14,
+    color: 'rgba(255,255,255,0.9)',
+    fontWeight: '700',
+  },
+  ridesCard: {
+    flex: 1,
+    backgroundColor: colors.light.surface,
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: colors.light.border,
+    ...shadows.base,
+  },
+  ridesIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: colors.success[50],
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  ridesLabel: {
+    fontSize: 12,
+    color: colors.light.textSecondary,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  ridesValue: {
+    fontSize: 26,
+    color: colors.light.text,
+    fontWeight: '800',
   },
   shiftFilterBanner: {
     backgroundColor: '#eff6ff',
@@ -909,17 +1046,6 @@ const styles = StyleSheet.create({
   shiftFilterBannerActionText: {
     color: '#ffffff',
     fontSize: 12,
-    fontWeight: '800',
-  },
-  summaryLabel: {
-    fontSize: 12,
-    color: '#64748b',
-    marginBottom: 4,
-    fontWeight: '600',
-  },
-  summaryValue: {
-    fontSize: 20,
-    color: '#0f172a',
     fontWeight: '800',
   },
   filterContainer: {
@@ -1035,17 +1161,18 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   rideCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: colors.light.surface,
     borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#e2e8f0',
-    padding: 14,
-    marginBottom: 12,
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2,
+    borderLeftWidth: 3,
+    padding: 12,
+    marginBottom: 10,
+    ...shadows.base,
+  },
+  rideCardCompleted: {
+    borderLeftColor: colors.success[500],
+  },
+  rideCardCanceled: {
+    borderLeftColor: colors.danger[500],
   },
   rideHeaderRow: {
     flexDirection: 'row',
@@ -1054,108 +1181,122 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   rideId: {
-    fontSize: 18,
+    fontSize: 13,
     fontWeight: '800',
-    color: '#0f172a',
+    color: colors.light.textSecondary,
   },
   statusBadge: {
     borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  statusDotCompleted: {
+    backgroundColor: colors.success[500],
+  },
+  statusDotCanceled: {
+    backgroundColor: colors.danger[500],
   },
   statusBadgeCompleted: {
-    backgroundColor: '#dcfce7',
+    backgroundColor: colors.success[50],
   },
   statusBadgeCanceled: {
-    backgroundColor: '#fee2e2',
+    backgroundColor: colors.danger[50],
   },
   statusBadgePending: {
-    backgroundColor: '#e2e8f0',
+    backgroundColor: colors.light.surfaceVariant,
   },
   statusBadgeText: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '800',
   },
   statusBadgeCompletedText: {
-    color: '#166534',
+    color: colors.success[700],
   },
   statusBadgeCanceledText: {
-    color: '#991b1b',
+    color: colors.danger[700],
   },
   statusBadgePendingText: {
-    color: '#334155',
+    color: colors.light.textSecondary,
   },
-  rideDateTime: {
+  routeSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  routeSummaryIcon: {
+    marginRight: 6,
+  },
+  routeSummaryText: {
+    flex: 1,
     fontSize: 13,
-    color: '#64748b',
-    marginBottom: 10,
+    color: colors.light.text,
     fontWeight: '600',
   },
-  riderName: {
-    fontSize: 14,
-    color: '#0f172a',
-    fontWeight: '700',
-    marginBottom: 8,
+  routeSummaryArrow: {
+    color: colors.primary[500],
+    fontWeight: '800',
   },
-  addressBlock: {
-    marginBottom: 8,
-  },
-  addressLabel: {
-    fontSize: 11,
-    color: '#94a3b8',
-    fontWeight: '700',
-    marginBottom: 2,
-    textTransform: 'uppercase',
-  },
-  addressValue: {
-    fontSize: 14,
-    color: '#0f172a',
-    fontWeight: '500',
-  },
-  cancellationBox: {
-    marginTop: 6,
-    borderRadius: 10,
-    backgroundColor: '#fef2f2',
-    borderWidth: 1,
-    borderColor: '#fecaca',
-    padding: 10,
-  },
-  cancellationText: {
-    color: '#991b1b',
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 2,
-  },
-  amountRow: {
-    marginTop: 8,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: '#e2e8f0',
+  metaRowCompact: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  amountLabel: {
+  metaLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginRight: 10,
+  },
+  rideDateTimeCompact: {
     fontSize: 12,
-    color: '#64748b',
-    fontWeight: '700',
+    color: colors.light.textSecondary,
+    fontWeight: '500',
+  },
+  riderNameCompact: {
+    flexShrink: 1,
+    fontSize: 12,
+    color: colors.light.textSecondary,
+    fontWeight: '600',
+  },
+  amountPill: {
+    backgroundColor: colors.success[50],
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
   },
   amountValue: {
-    fontSize: 18,
+    fontSize: 14,
     fontWeight: '800',
-    color: '#166534',
+    color: colors.success[700],
   },
   emptyState: {
     flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 60,
+  },
+  emptyIconWrap: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: colors.primary[50],
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 30,
   },
   emptyText: {
-    marginTop: 12,
+    marginTop: 14,
     textAlign: 'center',
     fontSize: 15,
-    color: '#64748b',
+    color: colors.light.textSecondary,
     fontWeight: '600',
   },
 });

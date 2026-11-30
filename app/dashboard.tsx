@@ -45,6 +45,7 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import * as Location from 'expo-location';
 import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
+import { buildGoogleMapsDirectionsUrl } from '../src/utils/navigation-link';
 import { Audio, InterruptionModeAndroid, InterruptionModeIOS } from 'expo-av';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ride, Booking, ScheduledPendingOffer, OpenRide } from '../src/types';
@@ -128,17 +129,9 @@ import {
 import { encryptString, decryptString } from '../src/services/storageEncryption';
 
 const DASHBOARD_SNAPSHOT_KEY = 'driver_dashboard_snapshot_v1';
-const OFFLINE_LOCATION_QUEUE_KEY = 'driver_offline_location_queue_v1';
-const MAX_OFFLINE_LOCATION_QUEUE = 80;
 // A shift is considered "fresh" (just started) within this window, so we show
 // the ride-preferences confirmation modal shortly after login for a new shift.
 const FRESH_SHIFT_WINDOW_SECONDS = 45;
-
-type QueuedLocationUpdate = {
-  latitude: number;
-  longitude: number;
-  timestamp: string;
-};
 
 type DashboardSnapshot = {
   timestamp: number;
@@ -323,7 +316,6 @@ export default function DashboardScreen() {
   const pendingScheduledOffersRef = useRef<ScheduledPendingOffer[]>([]);
   const [isSocketConnected, setIsSocketConnected] = useState(false);
   const [networkMode, setNetworkMode] = useState<NetworkMode>('online');
-  const [offlineQueueCount, setOfflineQueueCount] = useState(0);
   const [lastCachedRidePreview, setLastCachedRidePreview] = useState<{
     id: number;
     status: string;
@@ -354,117 +346,11 @@ export default function DashboardScreen() {
   const driverBusyRef = useRef(false);
   const isSocketConnectedRef = useRef(false);
   const networkModeRef = useRef<NetworkMode>('online');
-  const isFlushingQueueRef = useRef(false);
   const activeRideRef = useRef<any>(null);
   const currentLocationRef = useRef<{ latitude: number; longitude: number } | null>(null);
+  const navLockRef = useRef(false);
 
   const waitFor = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  const readQueuedLocations = async (): Promise<QueuedLocationUpdate[]> => {
-    try {
-      const raw = await AsyncStorage.getItem(OFFLINE_LOCATION_QUEUE_KEY);
-      if (!raw) return [];
-      const decrypted = await decryptString(raw);
-      if (!decrypted) return [];
-      const parsed = JSON.parse(decrypted);
-      if (!Array.isArray(parsed)) return [];
-
-      return parsed.filter((entry: any) => {
-        const latitude = Number(entry?.latitude);
-        const longitude = Number(entry?.longitude);
-        return (
-          Number.isFinite(latitude) &&
-          Number.isFinite(longitude) &&
-          typeof entry?.timestamp === 'string'
-        );
-      });
-    } catch (error) {
-      console.error('Error reading queued offline locations:', error);
-      return [];
-    }
-  };
-
-  const persistQueuedLocations = async (queue: QueuedLocationUpdate[]) => {
-    const sanitized = queue.slice(-MAX_OFFLINE_LOCATION_QUEUE);
-    if (sanitized.length === 0) {
-      await AsyncStorage.removeItem(OFFLINE_LOCATION_QUEUE_KEY);
-      setOfflineQueueCount(0);
-      return;
-    }
-
-    await AsyncStorage.setItem(
-      OFFLINE_LOCATION_QUEUE_KEY,
-      await encryptString(JSON.stringify(sanitized)),
-    );
-    setOfflineQueueCount(sanitized.length);
-  };
-
-  const enqueueLocationForSync = async (
-    location: { latitude: number; longitude: number },
-    timestamp: string,
-  ) => {
-    const queued = await readQueuedLocations();
-    queued.push({
-      latitude: location.latitude,
-      longitude: location.longitude,
-      timestamp,
-    });
-    await persistQueuedLocations(queued);
-  };
-
-  const flushQueuedLocations = async () => {
-    if (!authState.token || isFlushingQueueRef.current) return;
-
-    isFlushingQueueRef.current = true;
-
-    try {
-      const queued = await readQueuedLocations();
-      if (!queued.length) {
-        setOfflineQueueCount(0);
-        if (networkModeRef.current !== 'online') {
-          setNetworkMode('online');
-        }
-        return;
-      }
-
-      setNetworkMode('syncing');
-      networkModeRef.current = 'syncing';
-
-      let index = 0;
-      for (; index < queued.length; index += 1) {
-        const point = queued[index];
-        try {
-          await updateDriverLocation(
-            point.latitude,
-            point.longitude,
-            authState.token,
-            point.timestamp,
-          );
-        } catch (error) {
-          console.error('Error flushing queued location point:', error);
-          break;
-        }
-      }
-
-      if (index >= queued.length) {
-        await AsyncStorage.removeItem(OFFLINE_LOCATION_QUEUE_KEY);
-        setOfflineQueueCount(0);
-        setNetworkMode('online');
-        networkModeRef.current = 'online';
-      } else {
-        const remaining = queued.slice(index);
-        await persistQueuedLocations(remaining);
-        setNetworkMode('offline');
-        networkModeRef.current = 'offline';
-      }
-    } catch (error) {
-      console.error('Error while flushing offline queue:', error);
-      setNetworkMode('offline');
-      networkModeRef.current = 'offline';
-    } finally {
-      isFlushingQueueRef.current = false;
-    }
-  };
 
   const loadDashboardSnapshot = async () => {
     try {
@@ -520,16 +406,6 @@ export default function DashboardScreen() {
 
   useEffect(() => {
     loadDashboardSnapshot();
-    readQueuedLocations()
-      .then((queued) => {
-        setOfflineQueueCount(queued.length);
-        if (queued.length > 0) {
-          setNetworkMode('offline');
-        }
-      })
-      .catch((error) => {
-        console.error('Error loading queued locations on mount:', error);
-      });
   }, []);
 
   const getAudioMode = () => ({
@@ -919,16 +795,9 @@ export default function DashboardScreen() {
   useEffect(() => {
     if (authState.token) {
       loadDashboardSnapshot();
-      readQueuedLocations()
-        .then((queued) => {
-          setOfflineQueueCount(queued.length);
-          if (queued.length > 0) {
-            setNetworkMode('offline');
-          }
-        })
-        .catch((error) => {
-          console.error('Error reading offline queue during auth bootstrap:', error);
-        });
+
+      // تنظيف بقايا طابور المواقع القديم (لم يعد له أي استخدام)
+      AsyncStorage.removeItem('driver_offline_location_queue_v1').catch(() => {});
 
       setTimeout(() => {
         getCurrentLocation();
@@ -946,7 +815,6 @@ export default function DashboardScreen() {
         await loadDriverStatus();
         await loadUpcomingRides();
         await loadRecentRides();
-        await flushQueuedLocations();
         if (!hasInitialLoadedRef.current) {
           hasInitialLoadedRef.current = true;
           setIsInitialLoading(false);
@@ -1672,7 +1540,6 @@ export default function DashboardScreen() {
       }
 
       try {
-        await flushQueuedLocations();
         await loadDriverStatus();
         await loadUpcomingRides();
         await loadRecentRides();
@@ -1746,6 +1613,14 @@ export default function DashboardScreen() {
 
       if (disposed) return;
 
+      // الانتقال من منقطع إلى متصل: إعادة مزامنة الحالة الفعلية من الخادم
+      // — السيرفر قد يكون أطفأ السائق خلال الفجوة (إطفاء متدرج) أو أعاد
+      // تفعيله، والتطبيق يجب أن يعكس الحقيقة لا الحالة المحلية القديمة.
+      if (connected && !isSocketConnectedRef.current && authState.token) {
+        loadDriverStatus().catch(() => {});
+      }
+
+      isSocketConnectedRef.current = connected;
       setIsSocketConnected(connected);
 
       if (!authState.token) {
@@ -1758,20 +1633,9 @@ export default function DashboardScreen() {
         return;
       }
 
-      try {
-        const queued = await readQueuedLocations();
-        if (disposed) return;
-
-        setOfflineQueueCount(queued.length);
-
-        if (queued.length > 0) {
-          await flushQueuedLocations();
-        } else {
-          setNetworkMode('online');
-        }
-      } catch (error) {
-        console.error('Error checking queued updates during socket monitor:', error);
-      }
+      // الاتصال عاد: أول قراءة GPS بعدها ترسل الموقع الطازج مباشرة —
+      // لا حاجة لأي طابور أو مزامنة صريحة هنا.
+      setNetworkMode('online');
     };
 
     checkSocketStatus();
@@ -2299,17 +2163,16 @@ export default function DashboardScreen() {
                 );
                 setLastLocationUpdate(now);
 
+                // نجح الإرسال: الاتصال حي — أول قراءة GPS بعد أي انقطاع
+                // ترسل الموقع الطازج مباشرة بلا طابور.
                 if (networkModeRef.current !== 'online') {
-                  if (offlineQueueCount > 0) {
-                    flushQueuedLocations();
-                  } else {
-                    setNetworkMode('online');
-                    networkModeRef.current = 'online';
-                  }
+                  setNetworkMode('online');
+                  networkModeRef.current = 'online';
                 }
               } catch (error) {
                 console.error('Failed to update location on server:', error);
-                await enqueueLocationForSync(newLocation, timestamp);
+                // بلا طابور: النقطة التالية الناجحة بعد عودة الاتصال تكفي —
+                // الموقع القديم لا قيمة تشغيلية له أصلاً (نافذة النضارة دقيقتان).
                 setLastLocationUpdate(now);
                 setNetworkMode('offline');
                 networkModeRef.current = 'offline';
@@ -2475,9 +2338,26 @@ export default function DashboardScreen() {
   };
 
   const handleNav = (origin: string, destination: string, waypoint?: string | null) => {
-    const waypointParam = waypoint ? `&waypoints=${encodeURIComponent(waypoint)}` : '';
-    const url = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}${waypointParam}&travelmode=driving`;
-    Linking.openURL(url);
+    if (navLockRef.current) return;
+
+    const result = buildGoogleMapsDirectionsUrl(destination, {
+      origin,
+      waypoint: waypoint || undefined,
+    });
+
+    if (!result.ok) {
+      Alert.alert(t('error'), t('nav_no_destination'));
+      return;
+    }
+
+    navLockRef.current = true;
+    setTimeout(() => {
+      navLockRef.current = false;
+    }, 1500);
+
+    Linking.openURL(result.url).catch(() => {
+      Alert.alert(t('error'), t('nav_open_failed'));
+    });
   };
 
   const handlePickupConfirm = async () => {
@@ -3296,18 +3176,12 @@ export default function DashboardScreen() {
     () =>
       buildSmartAlerts({
         networkMode,
-        offlineQueueCount,
+        offlineQueueCount: 0,
         nextScheduledRideCountdownMinutes: scheduledCountdownMinutes,
         scheduledEtaMinutes,
         restrictedOffers,
       }),
-    [
-      networkMode,
-      offlineQueueCount,
-      scheduledCountdownMinutes,
-      scheduledEtaMinutes,
-      restrictedOffers,
-    ],
+    [networkMode, scheduledCountdownMinutes, scheduledEtaMinutes, restrictedOffers],
   );
 
   const floatingBottoms = useMemo(() => {
