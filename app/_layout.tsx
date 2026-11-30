@@ -7,6 +7,7 @@ import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import { Platform } from 'react-native';
 import { devLog } from '../src/config/security';
+import { useKeepAwake } from 'expo-keep-awake';
 import {
   DriverNotificationPayload,
   getNavigationTarget,
@@ -33,6 +34,8 @@ Notifications.setNotificationHandler({
 });
 
 export default function Layout() {
+  useKeepAwake();
+
   useEffect(() => {
     const setupAndroidChannel = async () => {
       if (Platform.OS !== 'android') return;
@@ -95,7 +98,7 @@ export default function Layout() {
     <ErrorBoundary>
       <AuthProvider>
         <SettingsProvider>
-          <Stack />
+          <Stack screenOptions={{ headerShown: false }} />
         </SettingsProvider>
       </AuthProvider>
     </ErrorBoundary>
