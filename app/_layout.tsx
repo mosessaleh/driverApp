@@ -1,4 +1,5 @@
 import { Stack } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { AuthProvider } from '../src/context/AuthContext';
 import { SettingsProvider } from '../src/context/SettingsContext';
 import { ErrorBoundary } from '../src/components/ErrorBoundary';
@@ -98,7 +99,9 @@ export default function Layout() {
     <ErrorBoundary>
       <AuthProvider>
         <SettingsProvider>
-          <Stack screenOptions={{ headerShown: false }} />
+          <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top']}>
+            <Stack screenOptions={{ headerShown: false }} />
+          </SafeAreaView>
         </SettingsProvider>
       </AuthProvider>
     </ErrorBoundary>

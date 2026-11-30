@@ -91,6 +91,19 @@ function buildHtml(initial: HtmlState, darkMode: boolean) {
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.2" fill="' + color + '" stroke="' + border + '" stroke-width="2.4"/><circle cx="12" cy="8.6" r="2.9" fill="#ffffff"/><path d="M5.7 18.3c0-3.1 2.8-5.2 6.3-5.2s6.3 2.1 6.3 5.2" fill="#ffffff"/></svg>';
   }
 
+  // أيقونة سيارة السائق (منظر علوي) — مضمّنة كـ SVG لتفادي فشل تحميل الصورة
+  function carSvg() {
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+      + '<path d="M5.5 10 L6.8 6.7 A1.8 1.8 0 0 1 8.5 5.5 L15.5 5.5 A1.8 1.8 0 0 1 17.2 6.7 L18.5 10 L18.5 13.5 A1.9 1.9 0 0 1 16.6 15.4 L16.6 17 A0.9 0.9 0 0 1 15.7 17.9 L14.4 17.9 A0.9 0.9 0 0 1 13.5 17 L13.5 15.6 L10.5 15.6 L10.5 17 A0.9 0.9 0 0 1 9.6 17.9 L8.3 17.9 A0.9 0.9 0 0 1 7.4 17 L7.4 15.4 A1.9 1.9 0 0 1 5.5 13.5 Z" fill="#2563eb" stroke="#ffffff" stroke-width="0.7"/>'
+      + '<rect x="7.2" y="7.6" width="4.3" height="2.9" rx="0.7" fill="#ffffff" opacity="0.9"/>'
+      + '<rect x="12.5" y="7.6" width="4.3" height="2.9" rx="0.7" fill="#ffffff" opacity="0.9"/>'
+      + '<circle cx="7.4" cy="13.9" r="1.7" fill="#0f172a"/>'
+      + '<circle cx="16.6" cy="13.9" r="1.7" fill="#0f172a"/>'
+      + '<circle cx="7.4" cy="13.9" r="0.65" fill="#cbd5e1"/>'
+      + '<circle cx="16.6" cy="13.9" r="0.65" fill="#cbd5e1"/>'
+      + '</svg>';
+  }
+
   var map = null;
   var driverMarker = null;
   var driverImg = null;
@@ -205,8 +218,9 @@ function buildHtml(initial: HtmlState, darkMode: boolean) {
       updateDriverIcon();
     } else {
       driverMarker = L.marker([lat, lng], {
-        icon: L.icon({
-          iconUrl: DRIVER_ICON_URL,
+        icon: L.divIcon({
+          className: '',
+          html: '<img src="data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(carSvg()) + '" style="width:' + DRIVER_BASE_SIZE + 'px;height:' + DRIVER_BASE_SIZE + 'px;display:block;"/>',
           iconSize: [DRIVER_BASE_SIZE, DRIVER_BASE_SIZE],
           iconAnchor: [DRIVER_BASE_SIZE / 2, DRIVER_BASE_SIZE / 2]
         })
