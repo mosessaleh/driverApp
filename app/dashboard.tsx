@@ -3352,6 +3352,7 @@ export default function DashboardScreen() {
           height="100%"
           rounded={false}
           driverLocation={currentLocation}
+          driverStatus={getDriverStatusType()}
           riderLocation={showPickupModal ? customerLocation : undefined}
           route={routeCoordinates?.length > 1 ? routeCoordinates : undefined}
           destinations={mapDestinations}

@@ -99,7 +99,7 @@ export default function Layout() {
     <ErrorBoundary>
       <AuthProvider>
         <SettingsProvider>
-          <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top']}>
+          <SafeAreaView style={{ flex: 1, backgroundColor: '#1f2937' }} edges={['top']}>
             <Stack screenOptions={{ headerShown: false }} />
           </SafeAreaView>
         </SettingsProvider>

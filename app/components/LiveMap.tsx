@@ -10,8 +10,11 @@ export type MapDestination = MapLatLng & {
   label?: string;
 };
 
+type LiveMapDriverStatus = 'online' | 'busy' | 'offline' | 'banned' | 'on_ride';
+
 type LiveMapProps = {
   driverLocation?: MapLatLng | null;
+  driverStatus?: LiveMapDriverStatus;
   riderLocation?: MapLatLng | null;
   route?: MapLatLng[] | null;
   destinations?: MapDestination[];
@@ -34,6 +37,11 @@ function resolveIconUrl(icon: string): string {
 }
 
 const DRIVER_ICON_URL = resolveIconUrl('car-online.png');
+const DRIVER_ICONS: Record<'online' | 'busy' | 'offline', string> = {
+  online: DRIVER_ICON_URL,
+  busy: resolveIconUrl('car-busy.png'),
+  offline: resolveIconUrl('car-offline.jpg'),
+};
 
 const DESTINATION_STYLES: Record<MapDestination['kind'], { bg: string; label: string }> = {
   pickup: { bg: '#22c55e', label: 'P' },
@@ -50,6 +58,7 @@ const RIDER_MARKER_BORDER = '#374151';
 
 type HtmlState = {
   driver: [number, number] | null;
+  driverStatus: LiveMapDriverStatus;
   rider: [number, number] | null;
   route: [number, number][];
   destinations: Array<{ lat: number; lng: number; kind: string; label?: string }>;
@@ -82,26 +91,14 @@ function buildHtml(initial: HtmlState, darkMode: boolean) {
   var INITIAL = ${JSON.stringify(initial)};
   var DEST_STYLES = ${JSON.stringify(DESTINATION_STYLES)};
   var TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-  var DRIVER_ICON_URL = ${JSON.stringify(DRIVER_ICON_URL)};
+  var DRIVER_ICONS = ${JSON.stringify(DRIVER_ICONS)};
+  var CURRENT_DRIVER_STATUS = ${JSON.stringify(initial.driverStatus || 'online')};
   var RIDER_MARKER_COLOR = ${JSON.stringify(RIDER_MARKER_COLOR)};
   var RIDER_MARKER_BORDER = ${JSON.stringify(RIDER_MARKER_BORDER)};
 
   // أيقونة المستخدم: أزرق بحدود رمادية غامقة، والتوهج الأزرق يُطبق كـ drop-shadow
   function personSvg(color, border) {
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.2" fill="' + color + '" stroke="' + border + '" stroke-width="2.4"/><circle cx="12" cy="8.6" r="2.9" fill="#ffffff"/><path d="M5.7 18.3c0-3.1 2.8-5.2 6.3-5.2s6.3 2.1 6.3 5.2" fill="#ffffff"/></svg>';
-  }
-
-  // أيقونة سيارة السائق (منظر علوي) — مضمّنة كـ SVG لتفادي فشل تحميل الصورة
-  function carSvg() {
-    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
-      + '<path d="M5.5 10 L6.8 6.7 A1.8 1.8 0 0 1 8.5 5.5 L15.5 5.5 A1.8 1.8 0 0 1 17.2 6.7 L18.5 10 L18.5 13.5 A1.9 1.9 0 0 1 16.6 15.4 L16.6 17 A0.9 0.9 0 0 1 15.7 17.9 L14.4 17.9 A0.9 0.9 0 0 1 13.5 17 L13.5 15.6 L10.5 15.6 L10.5 17 A0.9 0.9 0 0 1 9.6 17.9 L8.3 17.9 A0.9 0.9 0 0 1 7.4 17 L7.4 15.4 A1.9 1.9 0 0 1 5.5 13.5 Z" fill="#2563eb" stroke="#ffffff" stroke-width="0.7"/>'
-      + '<rect x="7.2" y="7.6" width="4.3" height="2.9" rx="0.7" fill="#ffffff" opacity="0.9"/>'
-      + '<rect x="12.5" y="7.6" width="4.3" height="2.9" rx="0.7" fill="#ffffff" opacity="0.9"/>'
-      + '<circle cx="7.4" cy="13.9" r="1.7" fill="#0f172a"/>'
-      + '<circle cx="16.6" cy="13.9" r="1.7" fill="#0f172a"/>'
-      + '<circle cx="7.4" cy="13.9" r="0.65" fill="#cbd5e1"/>'
-      + '<circle cx="16.6" cy="13.9" r="0.65" fill="#cbd5e1"/>'
-      + '</svg>';
   }
 
   var map = null;
@@ -158,6 +155,19 @@ function buildHtml(initial: HtmlState, darkMode: boolean) {
     driverImg.style.transform = 'rotate(' + driverRotation + 'deg)';
     driverImg.style.transformOrigin = 'center center';
     driverImg.style.transition = 'transform 0.5s ease';
+  }
+
+  function iconForStatus(s) {
+    if (s === 'on_ride') return DRIVER_ICONS.busy;
+    if (s === 'banned') return DRIVER_ICONS.offline;
+    return DRIVER_ICONS[s] || DRIVER_ICONS.online;
+  }
+
+  function setDriverStatus(status) {
+    CURRENT_DRIVER_STATUS = status || 'online';
+    if (driverImg) {
+      driverImg.src = iconForStatus(CURRENT_DRIVER_STATUS);
+    }
   }
 
   function setTheme(dark) {
@@ -220,7 +230,7 @@ function buildHtml(initial: HtmlState, darkMode: boolean) {
       driverMarker = L.marker([lat, lng], {
         icon: L.divIcon({
           className: '',
-          html: '<img src="data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(carSvg()) + '" style="width:' + DRIVER_BASE_SIZE + 'px;height:' + DRIVER_BASE_SIZE + 'px;display:block;"/>',
+          html: '<img src="' + iconForStatus(CURRENT_DRIVER_STATUS) + '" style="width:' + DRIVER_BASE_SIZE + 'px;height:' + DRIVER_BASE_SIZE + 'px;display:block;"/>',
           iconSize: [DRIVER_BASE_SIZE, DRIVER_BASE_SIZE],
           iconAnchor: [DRIVER_BASE_SIZE / 2, DRIVER_BASE_SIZE / 2]
         })
@@ -362,6 +372,7 @@ function buildHtml(initial: HtmlState, darkMode: boolean) {
       }
     }
     if (state.fit) autoFit = true;
+    if (state.driverStatus !== undefined) setDriverStatus(state.driverStatus);
     if (state.driver) setDriver(state.driver[0], state.driver[1]);
     if (state.rider !== undefined) {
       if (state.rider) setRider(state.rider[0], state.rider[1]);
@@ -380,6 +391,7 @@ function buildHtml(initial: HtmlState, darkMode: boolean) {
 
 type RuntimeState = {
   driver: [number, number] | null;
+  driverStatus: LiveMapDriverStatus;
   rider: [number, number] | null;
   route: [number, number][] | null;
   destinations: Array<{ lat: number; lng: number; kind: string; label?: string }>;
@@ -390,6 +402,7 @@ type RuntimeState = {
 
 export default function LiveMap({
   driverLocation,
+  driverStatus = 'online',
   riderLocation,
   route,
   destinations,
@@ -403,6 +416,7 @@ export default function LiveMap({
   const [failed, setFailed] = useState(false);
   const latestState = useRef<RuntimeState>({
     driver: null,
+    driverStatus,
     rider: null,
     route: null,
     destinations: [],
@@ -419,6 +433,7 @@ export default function LiveMap({
         driver: driverLocation
           ? ([driverLocation.latitude, driverLocation.longitude] as [number, number])
           : null,
+        driverStatus,
         rider: riderLocation
           ? ([riderLocation.latitude, riderLocation.longitude] as [number, number])
           : null,
@@ -454,6 +469,7 @@ export default function LiveMap({
       driver: driverLocation
         ? ([driverLocation.latitude, driverLocation.longitude] as [number, number])
         : null,
+      driverStatus,
       rider: riderLocation
         ? ([riderLocation.latitude, riderLocation.longitude] as [number, number])
         : null,
@@ -469,7 +485,16 @@ export default function LiveMap({
       darkMode,
     };
     injectLatest();
-  }, [driverLocation, riderLocation, route, destinations, followDriver, darkMode, injectLatest]);
+  }, [
+    driverLocation,
+    driverStatus,
+    riderLocation,
+    route,
+    destinations,
+    followDriver,
+    darkMode,
+    injectLatest,
+  ]);
 
   if (failed) {
     return (
