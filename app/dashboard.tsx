@@ -1104,7 +1104,14 @@ export default function DashboardScreen() {
             offerTimeoutRef.current = null;
           }
           Alert.alert(t('ride_unavailable'), t('ride_taken_by_other'));
+          return;
         }
+
+        // فشل قبول رحلة من قائمة "الرحلات المفتوحة" (لا عرض منفرد مرتبط بها):
+        // أعد تحميل القائمة والتنبيه بدل الضياع الصامت للرحلة.
+        loadUpcomingRides().catch(() => {});
+        loadDriverStatus().catch(() => {});
+        Alert.alert(t('ride_unavailable'), t('ride_taken_by_other'));
       };
       onRideAcceptFailed(handleRideAcceptFailed);
 
