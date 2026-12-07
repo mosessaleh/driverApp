@@ -333,6 +333,32 @@ export const offDriverStatusUpdate = () => {
   removePersistentListener('driverStatusUpdate');
 };
 
+export const ensureSocketConnected = (): void => {
+  if (!currentToken) return;
+
+  shouldReconnect = true;
+  reconnectAttempts = 0;
+  isReconnecting = false;
+
+  if (reconnectTimeout) {
+    clearTimeout(reconnectTimeout);
+    reconnectTimeout = null;
+  }
+
+  if (!socket) {
+    connectSocket(currentToken, currentVehicleTypeId, currentJoinLocation);
+    return;
+  }
+
+  if (socket.connected) {
+    joinDriverRoom();
+    return;
+  }
+
+  socket.auth = { token: currentToken } as any;
+  socket.connect();
+};
+
 export const disconnectSocket = () => {
   shouldReconnect = false;
   isReconnecting = false;

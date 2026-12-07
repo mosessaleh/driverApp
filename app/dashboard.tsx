@@ -105,6 +105,7 @@ import {
   onCustomerLocationCleared,
   offCustomerLocationCleared,
   getSocket,
+  ensureSocketConnected,
   setLocationUpdateMode,
 } from '../src/services/socket';
 import { sendLocalNotification } from '../src/services/notifications';
@@ -1546,6 +1547,10 @@ export default function DashboardScreen() {
         return;
       }
 
+      // عند العودة للواجهة: أعد توصيل السوكيت إن كان منقطعاً (التوصيل اليدوي
+      // عبر setTimeout يتجمد أثناء الخلفية)، ثم أعد مزامنة الحالة الفعلية.
+      ensureSocketConnected();
+
       try {
         await loadDriverStatus();
         await loadUpcomingRides();
@@ -2910,13 +2915,13 @@ export default function DashboardScreen() {
     }, 900);
   };
 
-  // Distinct message sound for the relaxed-preference proposal modal.
+  // صوت عرض المرحلة الثانية (proposal): نفس صوت الرحلة العادية، لا صوت رسالة منفصل.
   const playProposalSound = async () => {
     try {
       await stopRideOfferSound();
       const sound = await runWithAudioFocusRetry(async () => {
         const { sound } = await Audio.Sound.createAsync(
-          require('../assets/music/icq_message.mp3'),
+          require('../assets/music/rideGetting.mp3'),
           {
             isLooping: true,
             volume: Math.max(0, Math.min(1, settings?.sound?.volume ?? 1)),
