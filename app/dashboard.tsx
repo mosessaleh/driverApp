@@ -885,6 +885,13 @@ export default function DashboardScreen() {
       const handleRideOffer = async (data: any) => {
         devLog('Ride offer received');
 
+        // تجاهل إعادة إرسال نفس العرض (تحدث عند إعادة الاتصال/الانضمام المتكرر):
+        // كانت تُنشئ عدة عدّادات وأصوات متداخلة لا تتوقف بعد القبول.
+        if (rideOfferRef.current && rideOfferRef.current.rideId === data?.rideId) {
+          devLog('Ignoring duplicate ride offer for same ride');
+          return;
+        }
+
         // عرض وصل أثناء رحلة نشطة أو "مشغول": رفض فوري بلا عرض —
         // كان يظهر فوق الرحلة الجارية ويفتح باب قبول خاطئ.
         if (activeRideRef.current || driverBusyRef?.current) {
@@ -948,6 +955,10 @@ export default function DashboardScreen() {
           });
         }, 1000);
 
+        // إزالة أي عدّاد سابق قبل إنشاء عدّاد جديد (منع تعدد العدّادات المتداخلة)
+        if (offerTimeoutRef.current) {
+          clearInterval(offerTimeoutRef.current);
+        }
         offerTimeoutRef.current = timeout;
         setOfferTimeout(timeout);
       };
