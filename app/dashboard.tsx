@@ -277,6 +277,8 @@ export default function DashboardScreen() {
   const rideOfferSoundRef = useRef<any>(null);
   const lateWarningSoundRef = useRef<any>(null);
   const beepSoundRef = useRef<any>(null);
+  // يمنع إنشاء أصوات متعددة متزامنة (تسريب أصوات looping لا تتوقف)
+  const rideOfferSoundLoadingRef = useRef(false);
   const isAudioModeReadyRef = useRef(false);
   const [upcomingRides, setUpcomingRides] = useState<any[]>([]);
   const [recentRides, setRecentRides] = useState<any[]>([]);
@@ -2689,19 +2691,26 @@ export default function DashboardScreen() {
       const url = `https://maps.googleapis.com/maps/api/directions/json?origin=${origin.lat},${origin.lng}&destination=${destination.lat},${destination.lng}${waypointParam}&mode=driving&key=${encodeURIComponent(googleMapsApiKey)}`;
       const response = await fetch(url);
       const data = await response.json();
-      if (data.routes && data.routes.length > 0) {
-        const points = data.routes[0].overview_polyline.points;
-        // Decode polyline
-        const coordinates = decodePolyline(points);
-        setRouteCoordinates(coordinates);
-      } else {
+      if (data.status !== 'OK' || !data.routes || data.routes.length === 0) {
+        console.warn(
+          '[Directions] failed:',
+          data.status,
+          data.error_message || 'no routes',
+          'http',
+          response.status,
+        );
         const fallbackCoordinates = [
           { latitude: origin.lat, longitude: origin.lng },
           ...(waypoint ? [{ latitude: waypoint.lat, longitude: waypoint.lng }] : []),
           { latitude: destination.lat, longitude: destination.lng },
         ];
         setRouteCoordinates(fallbackCoordinates);
+        return;
       }
+      const points = data.routes[0].overview_polyline.points;
+      // Decode polyline
+      const coordinates = decodePolyline(points);
+      setRouteCoordinates(coordinates);
     } catch (error) {
       console.error('Error fetching directions:', error);
       // Fallback to straight line
@@ -2859,6 +2868,10 @@ export default function DashboardScreen() {
   const playDropoffBeep = () => playBeepSound(require('../assets/music/DropOff.mp3'));
 
   const playRideOfferSound = async () => {
+    if (rideOfferSoundLoadingRef.current) {
+      return; // صوت قيد الإنشاء بالفعل — منع تسريب أصوات متزامنة لا تتوقف
+    }
+    rideOfferSoundLoadingRef.current = true;
     try {
       await stopRideOfferSound();
       const sound = await runWithAudioFocusRetry(async () => {
@@ -2881,6 +2894,8 @@ export default function DashboardScreen() {
       setRideOfferSoundSafe(sound);
     } catch (error) {
       console.error('Error playing ride offer sound:', error);
+    } finally {
+      rideOfferSoundLoadingRef.current = false;
     }
   };
 
@@ -2928,6 +2943,10 @@ export default function DashboardScreen() {
 
   // صوت عرض المرحلة الثانية (proposal): نفس صوت الرحلة العادية، لا صوت رسالة منفصل.
   const playProposalSound = async () => {
+    if (rideOfferSoundLoadingRef.current) {
+      return; // صوت قيد الإنشاء بالفعل — منع تسريب أصوات متزامنة
+    }
+    rideOfferSoundLoadingRef.current = true;
     try {
       await stopRideOfferSound();
       const sound = await runWithAudioFocusRetry(async () => {
@@ -2950,6 +2969,8 @@ export default function DashboardScreen() {
       setRideOfferSoundSafe(sound);
     } catch (error) {
       console.error('Error playing proposal sound:', error);
+    } finally {
+      rideOfferSoundLoadingRef.current = false;
     }
   };
 
